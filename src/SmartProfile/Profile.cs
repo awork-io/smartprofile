@@ -73,6 +73,22 @@ sealed class Profile(string? focus, int top)
         }
     }
 
+    private IEnumerable<string> Warnings()
+    {
+        if (sharp)
+        {
+            yield return "Managed thread samples exclude native work and do not measure scheduled CPU.";
+        }
+        if (unresolved / total > 0.1)
+        {
+            yield return "Over 10% of leaf samples lack symbols. Check JIT maps and native debug files.";
+        }
+        if (focus != null && matched == 0)
+        {
+            yield return "No frame matched the focus. Try a shorter method name.";
+        }
+    }
+
     public object Summary()
     {
         if (total == 0)
@@ -87,6 +103,7 @@ sealed class Profile(string? focus, int top)
         return new
         {
             source = sharp ? "SharpLsp managed thread time" : "Linux perf user CPU",
+            warnings = Warnings(),
             unit = sharp ? "active managed thread ms" : "samples",
             weight = Math.Round(total, 2),
             processes,
@@ -109,6 +126,8 @@ sealed class Profile(string? focus, int top)
         sharp = true;
         var frames = new List<(string name, string module)>();
         var stopped = false;
+        long ticks = 0;
+        var target = 0;
         foreach (var line in File.ReadLines(path))
         {
             using var json = JsonDocument.Parse(line);
@@ -116,12 +135,13 @@ sealed class Profile(string? focus, int top)
             switch (message.GetProperty("kind").GetString())
             {
                 case "attached":
-                    processes.Add(message.GetProperty("pid").GetInt32(), 0);
+                    target = message.GetProperty("pid").GetInt32();
+                    processes.Add(target, 0);
                     break;
                 case "frames":
                     foreach (var frame in message.GetProperty("items").EnumerateArray())
                     {
-                        var name = frame.GetProperty("name").GetString()!.Split('(')[0];
+                        var name = (frame.GetProperty("name").GetString() ?? "[unknown]").Split('(')[0];
                         if (frame.TryGetProperty("file", out var file) && file.GetString() != null)
                         {
                             name += $" ({Path.GetFileName(file.GetString())}:{(frame.TryGetProperty("line", out var number) ? number.ToString() : "?")})";
@@ -132,7 +152,12 @@ sealed class Profile(string? focus, int top)
                 case "ticks":
                     foreach (var tick in message.GetProperty("items").EnumerateArray())
                     {
+                        ticks++;
                         var weight = tick.GetProperty("weight_ms").GetDouble();
+                        if (weight <= 0 || !double.IsFinite(weight))
+                        {
+                            throw new InvalidDataException("Expected a positive tick weight.");
+                        }
                         foreach (var thread in tick.GetProperty("threads").EnumerateArray())
                         {
                             if (!thread.GetProperty("active").GetBoolean())
@@ -148,14 +173,14 @@ sealed class Profile(string? focus, int top)
                             }
                             else
                             {
-                                processes[processes.Keys.Single()]++;
+                                processes[target]++;
                                 Sample(stack.Select(x => x.name).ToList(), stack[0].module, weight);
                             }
                         }
                     }
                     break;
                 case "stopped":
-                    stopped = true;
+                    stopped = message.GetProperty("tick_count").GetInt64() == ticks;
                     break;
                 case "failure":
                     throw new InvalidDataException(line);
@@ -174,6 +199,10 @@ sealed class Profile(string? focus, int top)
         while (input.ReadLine() is { } line)
         {
             var fields = line.Split('\t');
+            if (fields.Length < 3)
+            {
+                throw new InvalidDataException("Malformed stack row.");
+            }
             var pid = int.Parse(fields[0]);
             processes[pid] = processes.GetValueOrDefault(pid) + 1;
             Sample(fields.Skip(2).ToList(), fields[1], 1);
@@ -184,7 +213,7 @@ sealed class Profile(string? focus, int top)
     {
         var maps = new Dictionary<int, JitMap>();
         var stack = new List<string>();
-        var module = "";
+        var module = "unknown";
         var pid = 0;
         void Flush()
         {
@@ -221,6 +250,10 @@ sealed class Profile(string? focus, int top)
                 continue;
             }
 
+            if (pid <= 0)
+            {
+                throw new InvalidDataException("Expected perf cpu-clock:u events with process IDs.");
+            }
             var address = line.AsSpan(0, line.IndexOf(' '));
             var image = Path.GetFileName(line[(location + 2)..^1]);
             var name = line[(address.Length + 1)..location].Trim();

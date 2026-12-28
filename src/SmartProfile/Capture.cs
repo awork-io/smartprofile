@@ -39,6 +39,10 @@ static class Capture
     public static async Task<int> Run(string dll, string filter, string directory)
     {
         var file = Path.Combine(directory, "perf.data");
+        if (!OperatingSystem.IsLinux())
+        {
+            throw new ArgumentException("run requires Linux perf. Use attach for a running .NET process.");
+        }
         using var child = Start(Perf, "record", "-o", file, "-e", "cpu-clock:u", "-F", "199", "--call-graph", "fp",
             "--", "env", "DOTNET_PerfMapEnabled=3", "dotnet", dll, "--treenode-filter", filter, "--report-trx",
             "--results-directory", directory);
@@ -111,9 +115,10 @@ static class Capture
         {
             await using var log = File.CreateText(Path.Combine(directory, "sharp.ndjson"));
             var first = await child.StandardOutput.ReadLineAsync().WaitAsync(TimeSpan.FromSeconds(15));
-            if (first == null || JsonDocument.Parse(first).RootElement.GetProperty("kind").GetString() != "attached")
+            using var handshake = JsonDocument.Parse(first ?? throw new InvalidDataException("SharpLsp exited before attaching."));
+            if (handshake.RootElement.GetProperty("kind").GetString() != "attached")
             {
-                throw new InvalidDataException(first ?? "SharpLsp exited before attaching.");
+                throw new InvalidDataException(first);
             }
 
             await log.WriteLineAsync(first);
