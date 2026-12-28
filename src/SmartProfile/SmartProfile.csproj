@@ -17,7 +17,7 @@
     <PackageRequireLicenseAcceptance>false</PackageRequireLicenseAcceptance>
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
     <RollForward>Major</RollForward>
-    <Version>0.4.0</Version>
+    <Version>0.4.1</Version>
     <Description>Find what makes .NET tests and services slow, and prove that a change made them faster.</Description>
   </PropertyGroup>
   <ItemGroup>

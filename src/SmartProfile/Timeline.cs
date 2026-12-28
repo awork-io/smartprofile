@@ -25,6 +25,7 @@ static partial class Timeline
             .Where(r => (string?)r.Attribute("outcome") != "NotExecuted")
             .Select(r => new Case(classes[(string)r.Attribute("testId")!], (string)r.Attribute("testName")!,
                 Offset(r, "startTime"), Offset(r, "endTime")))
+            .Where(c => c.Start >= 0)
             .ToArray();
         if (cases.Length == 0)
         {

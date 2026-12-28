@@ -47,7 +47,8 @@ sealed class TestRun
         {
             throw new InvalidDataException("Expected test results with a positive duration.");
         }
-        var first = results.Where(r => (string?)r.Attribute("outcome") != "NotExecuted")
+        // A test that fails in a class hook never starts, and its TRX start time is the year 1.
+        var first = results.Where(r => (string?)r.Attribute("outcome") != "NotExecuted" && (DateTimeOffset?)r.Attribute("startTime") >= start)
             .Min(r => (DateTimeOffset?)r.Attribute("startTime"));
         if (first.HasValue)
         {

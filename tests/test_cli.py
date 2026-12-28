@@ -46,6 +46,7 @@ class CliTests(unittest.TestCase):
             <UnitTestResult testId="A" testName="one" outcome="Passed" startTime="2026-01-01T10:00:10Z" endTime="2026-01-01T10:00:20Z"><Output><StdOut>[testcontainers.org 00:00:00.50] Connected to Docker
 [testcontainers.org 00:00:08.00] Docker image example/sql:1 created</StdOut></Output></UnitTestResult>
             <UnitTestResult testId="B" testName="two" outcome="Passed" startTime="2026-01-01T10:00:10Z" endTime="2026-01-01T10:00:15Z"/>
+            <UnitTestResult testId="B" testName="hook failed" outcome="Failed" startTime="0001-01-01T00:00:00Z" endTime="0001-01-01T00:00:00Z"/>
             </Results>
             <TestDefinitions><UnitTest id="A"><TestMethod className="App.Slow"/></UnitTest>
             <UnitTest id="B"><TestMethod className="App.Fast"/></UnitTest></TestDefinitions>
@@ -56,6 +57,7 @@ class CliTests(unittest.TestCase):
         self.assertEqual(data["steps"][10]["busiestClasses"], ["App.Slow", "App.Fast"])
         self.assertEqual(data["steps"][10]["started"], 2)
         self.assertEqual(data["averageActiveTests"], 0.8)
+        self.assertEqual(data["tests"]["failed"], 1)
         self.assertEqual(data["imagePulls"], [{"image": "example/sql:1", "seconds": 7.5}])
         self.assertEqual(data["slowestClasses"], [{"name": "App.Slow", "tests": 1, "testSeconds": 10}])
 
