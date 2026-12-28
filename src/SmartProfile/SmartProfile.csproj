@@ -1,0 +1,20 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <PackAsTool>true</PackAsTool>
+    <ToolCommandName>smartprofile</ToolCommandName>
+    <PackageId>SmartProfile</PackageId>
+    <Authors>SmartProfile contributors</Authors>
+    <PackageLicenseExpression>Apache-2.0</PackageLicenseExpression>
+    <RepositoryUrl>https://github.com/awork-io/smartprofile</RepositoryUrl>
+    <PackageProjectUrl>https://github.com/awork-io/smartprofile</PackageProjectUrl>
+    <PackageTags>dotnet-tool;profiling;cpu;tunit;diagnostics;json;agents</PackageTags>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <RollForward>Major</RollForward>
+    <Version>0.1.0</Version>
+    <Description>Measure TUnit CPU profiles and inspect live .NET processes from the command line.</Description>
+  </PropertyGroup>
+</Project>

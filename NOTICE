@@ -1,0 +1,6 @@
+SmartProfile
+Copyright SmartProfile contributors
+Licensed under the Apache License, Version 2.0.
+
+SmartProfile can invoke Linux perf and the SharpLsp profiler engine as separate
+programs. Neither program is included in this package.

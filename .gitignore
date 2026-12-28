@@ -1,0 +1,10 @@
+bin/
+obj/
+artifacts/
+profiles/
+*.data
+*.trx
+*.nettrace
+*.ndjson
+*.tsv.gz
+perf-*.map
