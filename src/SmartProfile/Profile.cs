@@ -1,7 +1,7 @@
 using System.Globalization;
 using System.Text.Json;
 
-sealed class Profile(string? focus)
+sealed class Profile(string? focus, int top)
 {
     private readonly Dictionary<string, double> self = [];
     private readonly Dictionary<string, double> inclusive = [];
@@ -81,7 +81,7 @@ sealed class Profile(string? focus)
         }
 
         double Percent(double n) => Math.Round(100 * n / total, 2);
-        object Top(Dictionary<string, double> source) => source.OrderByDescending(x => x.Value).Take(8)
+        object Top(Dictionary<string, double> source) => source.OrderByDescending(x => x.Value).Take(top)
             .Select(x => new { name = x.Key, percent = Percent(x.Value) }).ToArray();
 
         return new

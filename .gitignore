@@ -8,3 +8,5 @@ profiles/
 *.ndjson
 *.tsv.gz
 perf-*.map
+!examples/checkout/sharp.ndjson
+__pycache__/

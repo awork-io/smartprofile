@@ -1,0 +1,71 @@
+using System.Xml.Linq;
+
+sealed class TestRun
+{
+    private readonly List<(string Class, string Name, string Outcome)> cases = [];
+    private readonly double elapsed;
+    private readonly double? startup;
+    private int Passed => cases.Count(c => c.Outcome == "Passed");
+    private int Skipped => cases.Count(c => c.Outcome == "NotExecuted");
+    internal bool Healthy => Passed > 0 && Passed + Skipped == cases.Count;
+    internal object Summary => new
+    {
+        passed = Passed, failed = cases.Count - Passed - Skipped, skipped = Skipped,
+        elapsedSeconds = Math.Round(elapsed, 3), beforeFirstTestSeconds = startup
+    };
+
+    internal static TestRun Load(string path)
+    {
+        if (Directory.Exists(path))
+        {
+            var files = Directory.GetFiles(path, "*.trx");
+            if (files.Length != 1)
+            {
+                throw new InvalidDataException("Expected one TRX per capture directory.");
+            }
+            path = files[0];
+        }
+        return new TestRun(path);
+    }
+
+    private TestRun(string path)
+    {
+        var root = XDocument.Load(path).Root ?? throw new InvalidDataException("Empty TRX.");
+        var ns = root.Name.Namespace;
+        var times = root.Element(ns + "Times") ?? throw new InvalidDataException("Missing TRX times.");
+        var start = (DateTimeOffset)times.Attribute("start")!;
+        elapsed = ((DateTimeOffset)times.Attribute("finish")! - start).TotalSeconds;
+        var classes = root.Descendants(ns + "UnitTest").ToDictionary(t => (string)t.Attribute("id")!,
+            t => (string?)t.Element(ns + "TestMethod")?.Attribute("className") ?? throw new InvalidDataException("Missing test class."));
+        var results = root.Descendants(ns + "UnitTestResult").ToArray();
+        foreach (var r in results)
+        {
+            cases.Add((classes[(string)r.Attribute("testId")!], (string)r.Attribute("testName")!,
+                (string)r.Attribute("outcome")!));
+        }
+        if (cases.Count == 0 || elapsed <= 0)
+        {
+            throw new InvalidDataException("Expected test results with a positive duration.");
+        }
+        var first = results.Where(r => (string?)r.Attribute("outcome") != "NotExecuted")
+            .Min(r => (DateTimeOffset?)r.Attribute("startTime"));
+        if (first.HasValue)
+        {
+            startup = Math.Round((first.Value - start).TotalSeconds, 3);
+        }
+    }
+
+    internal static object Compare(TestRun before, TestRun after)
+    {
+        if (!before.cases.Order().SequenceEqual(after.cases.Order()))
+        {
+            throw new InvalidDataException("Different classes, cases, counts or outcomes. Compare the same tests.");
+        }
+
+        return new
+        {
+            schemaVersion = 1, sameOutcomes = true, before = before.Summary, after = after.Summary,
+            elapsedChangePercent = Math.Round(100 * (after.elapsed / before.elapsed - 1), 2)
+        };
+    }
+}

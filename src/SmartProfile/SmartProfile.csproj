@@ -7,14 +7,20 @@
     <PackAsTool>true</PackAsTool>
     <ToolCommandName>smartprofile</ToolCommandName>
     <PackageId>SmartProfile</PackageId>
-    <Authors>SmartProfile contributors</Authors>
+    <Authors>awork-io</Authors>
     <PackageLicenseExpression>Apache-2.0</PackageLicenseExpression>
     <RepositoryUrl>https://github.com/awork-io/smartprofile</RepositoryUrl>
     <PackageProjectUrl>https://github.com/awork-io/smartprofile</PackageProjectUrl>
     <PackageTags>dotnet-tool;profiling;cpu;tunit;diagnostics;json;agents</PackageTags>
+    <PackageReadmeFile>README.md</PackageReadmeFile>
+    <RepositoryType>git</RepositoryType>
+    <PackageRequireLicenseAcceptance>false</PackageRequireLicenseAcceptance>
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
     <RollForward>Major</RollForward>
     <Version>0.1.0</Version>
     <Description>Measure TUnit CPU profiles and inspect live .NET processes from the command line.</Description>
   </PropertyGroup>
+  <ItemGroup>
+    <None Include="../../README.md;../../NOTICE;../../LICENSE" Pack="true" PackagePath="/" />
+  </ItemGroup>
 </Project>

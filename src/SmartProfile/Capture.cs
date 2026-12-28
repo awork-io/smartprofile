@@ -6,6 +6,24 @@ static class Capture
 {
     private static string Perf => Environment.GetEnvironmentVariable("PERF") ?? "perf";
 
+    internal static object Doctor()
+    {
+        static string? Locate(string tool)
+        {
+            var dirs = (Environment.GetEnvironmentVariable("PATH") ?? "").Split(Path.PathSeparator);
+            return dirs.Select(dir => Path.Combine(dir, tool)).FirstOrDefault(File.Exists);
+        }
+        return new
+        {
+            schemaVersion = 1,
+            runtime = Environment.Version.ToString(),
+            linux = OperatingSystem.IsLinux(),
+            perf = Locate(Perf),
+            sharpLsp = Locate(Environment.GetEnvironmentVariable("SHARPLSP_ENGINE") ?? "lsp-profiler-dotnet-engine"),
+            symbolRoot = Environment.GetEnvironmentVariable("PERF_SYMFS")
+        };
+    }
+
     private static Process Start(string tool, params string[] arguments)
     {
         var info = new ProcessStartInfo(tool) { RedirectStandardOutput = true, RedirectStandardInput = true };

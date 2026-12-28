@@ -1,43 +1,115 @@
 using System.Text.Json;
-using System.Xml.Linq;
 
-const string help = """
-SmartProfile • .NET profiling for agents
-  smartprofile run TESTS.dll TUNIT_FILTER NEW_DIRECTORY
-  smartprofile attach PID SECONDS NEW_DIRECTORY
-  smartprofile report DIRECTORY [FRAME_SUBSTRING]
+const string Help = """
+SmartProfile — CPU profiles for .NET tests and live processes
 
-run follows the TUnit process tree on Linux (PERF or perf on PATH).
-attach uses SHARPLSP_ENGINE or lsp-profiler-dotnet-engine on PATH.
-Output is JSON. Raw artifacts stay in the specified directory.
+  smartprofile run <tests.dll> --filter <TUnit pattern> --out <new directory>
+  smartprofile attach <pid> --seconds <1..3600> --out <new directory>
+  smartprofile report <directory> [--focus <method>]
+  smartprofile compare <baseline> <candidate>
+  smartprofile doctor
+
+Options   --pretty       Indent JSON
+          --top <1..50>  Maximum rows per ranking (default 8)
+          --focus <text> Show caller paths for a case-insensitive method substring
+          --version      Print the tool version
+
+Run uses Linux perf. Attach uses the SharpLsp profiler engine. Compare accepts
+capture directories or individual TRX files. Use doctor to check dependencies.
+Exit codes   0 success   1 tests failed or no pass   2 invalid input or capture
 """;
+
+var json = new JsonSerializerOptions { WriteIndented = args.Contains("--pretty") };
+void Write(object result) => Console.WriteLine(JsonSerializer.Serialize(result, json));
 
 try
 {
-    var exit = 0;
-    string directory;
-    string? focus = null;
-    switch (args)
+    if (args.Length == 0 || args.Any(a => a is "--help" or "-h"))
     {
-        case ["run", var dll, var filter, var output] when File.Exists(dll) && filter.Length > 0:
-            directory = CreateDirectory(output);
-            exit = await Capture.Run(Path.GetFullPath(dll), filter, directory);
-            break;
-        case ["attach", var process, var length, var output] when int.TryParse(process, out var pid) && pid > 0
-            && int.TryParse(length, out var seconds) && seconds is >= 1 and <= 3600:
-            directory = CreateDirectory(output);
-            await Capture.Attach(pid, seconds, directory);
-            break;
-        case ["report", var path, ..] when args.Length <= 3:
-            directory = Path.GetFullPath(path);
-            focus = args.ElementAtOrDefault(2);
-            break;
-        default:
-            Console.Error.WriteLine(help);
-            return args is ["--help"] or ["-h"] ? 0 : 2;
+        Console.WriteLine(Help);
+        return args.Length == 0 ? 2 : 0;
     }
 
-    var report = new Profile(focus);
+    if (args is ["--version"])
+    {
+        Console.WriteLine(typeof(Profile).Assembly.GetName().Version!.ToString(3));
+        return 0;
+    }
+
+    var options = new Dictionary<string, string>();
+    var positional = new List<string>();
+    for (var i = 1; i < args.Length; i++)
+    {
+        var key = args[i];
+        if (key == "--pretty")
+        {
+            continue;
+        }
+        if (!key.StartsWith('-'))
+        {
+            positional.Add(key);
+            continue;
+        }
+        var allowed = (args[0], key) switch
+        {
+            ("run", "--filter") or ("attach", "--seconds") => true,
+            ("run" or "attach", "--out") => true,
+            ("run" or "attach" or "report", "--focus" or "--top") => true,
+            _ => false
+        };
+        if (!allowed || ++i >= args.Length || string.IsNullOrWhiteSpace(args[i]) ||
+            args[i].StartsWith("--") || !options.TryAdd(key, args[i]))
+        {
+            throw new ArgumentException($"Unknown, duplicate or incomplete option {key}. See smartprofile --help.");
+        }
+    }
+
+    string Require(string key) => options.TryGetValue(key, out var value)
+        ? value : throw new ArgumentException($"Missing {key}. See smartprofile --help.");
+    var top = int.Parse(options.GetValueOrDefault("--top", "8"));
+    if (top is < 1 or > 50)
+    {
+        throw new ArgumentException("--top must be between 1 and 50.");
+    }
+
+    var exit = 0;
+    string directory;
+    switch (args[0], positional)
+    {
+        case ("doctor", []):
+            Write(Capture.Doctor());
+            return 0;
+        case ("compare", [var baseline, var candidate]):
+            var before = TestRun.Load(baseline);
+            var after = TestRun.Load(candidate);
+            Write(TestRun.Compare(before, after));
+            return before.Healthy && after.Healthy ? 0 : 1;
+        case ("run", [var dll]):
+            var filter = Require("--filter");
+            if (!File.Exists(dll) || !dll.EndsWith(".dll", StringComparison.OrdinalIgnoreCase))
+            {
+                throw new ArgumentException("Supply an existing built TUnit test DLL.");
+            }
+            directory = CreateDirectory(Require("--out"));
+            exit = await Capture.Run(Path.GetFullPath(dll), filter, directory);
+            break;
+        case ("attach", [var process]) when int.TryParse(process, out var pid) && pid > 0:
+            var seconds = int.Parse(Require("--seconds"));
+            if (seconds is < 1 or > 3600)
+            {
+                throw new ArgumentException("--seconds must be between 1 and 3600.");
+            }
+            directory = CreateDirectory(Require("--out"));
+            await Capture.Attach(pid, seconds, directory);
+            break;
+        case ("report", [var path]):
+            directory = Path.GetFullPath(path);
+            break;
+        default:
+            throw new ArgumentException("Invalid command or arguments. See smartprofile --help.");
+    }
+
+    var report = new Profile(options.GetValueOrDefault("--focus"), top);
     var trace = Path.Combine(directory, "sharp.ndjson");
     if (File.Exists(trace))
     {
@@ -48,28 +120,32 @@ try
         await Capture.ReadPerf(directory, report, args[0] == "run");
     }
 
-    var tests = Directory.GetFiles(directory, "*.trx").Select(Results).ToArray();
-    Console.WriteLine(JsonSerializer.Serialize(new { directory, tests, profile = report.Summary() }));
-    if (exit != 0)
-    {
-        return exit;
-    }
-
-    return tests.Any(x => x.failed > 0 || x.passed == 0) ? 1 : 0;
+    var tests = Directory.GetFiles(directory, "*.trx").Select(TestRun.Load).ToArray();
+    Write(new { schemaVersion = 1, directory, tests = tests.Select(t => t.Summary), profile = report.Summary() });
+    return exit != 0 || tests.Any(t => !t.Healthy) ? 1 : 0;
 }
 catch (Exception error) when (error is IOException or InvalidDataException or System.ComponentModel.Win32Exception
-    or JsonException or UnauthorizedAccessException or System.Xml.XmlException or FormatException or TimeoutException)
+    or JsonException or UnauthorizedAccessException or System.Xml.XmlException or FormatException or TimeoutException
+    or ArgumentException or OverflowException or KeyNotFoundException or InvalidOperationException or IndexOutOfRangeException)
 {
-    Console.Error.WriteLine(JsonSerializer.Serialize(new { error = error.Message }));
+    var code = error switch
+    {
+        ArgumentException => "invalid_arguments",
+        System.ComponentModel.Win32Exception => "collector_unavailable",
+        UnauthorizedAccessException => "access_denied",
+        TimeoutException => "timeout",
+        _ => "invalid_capture"
+    };
+    Write(new { schemaVersion = 1, error = new { code, message = error.Message } });
     return 2;
 }
 
 static string CreateDirectory(string output)
 {
     var path = Path.GetFullPath(output);
-    if (Directory.Exists(path))
+    if (Path.Exists(path))
     {
-        throw new IOException($"Choose a new capture directory. Already exists at {path}");
+        throw new ArgumentException($"Choose a new capture directory. Already exists at {path}");
     }
 
     if (OperatingSystem.IsWindows())
@@ -80,22 +156,5 @@ static string CreateDirectory(string output)
     {
         Directory.CreateDirectory(path, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
     }
-
     return path;
 }
-
-static TestSummary Results(string path)
-{
-    var root = XDocument.Load(path).Root ?? throw new InvalidDataException("Empty TRX.");
-    var ns = root.Name.Namespace;
-    var times = root.Element(ns + "Times") ?? throw new InvalidDataException("Missing TRX times.");
-    var start = (DateTimeOffset)times.Attribute("start")!;
-    var results = root.Descendants(ns + "UnitTestResult").ToArray();
-    int Count(string value) => results.Count(r => (string?)r.Attribute("outcome") == value);
-    var first = results.Where(r => (string?)r.Attribute("outcome") != "NotExecuted")
-        .Min(r => (DateTimeOffset?)r.Attribute("startTime"));
-    return new TestSummary(Count("Passed"), results.Length - Count("Passed") - Count("NotExecuted"), Count("NotExecuted"),
-        Math.Round(((DateTimeOffset)times.Attribute("finish")! - start).TotalSeconds, 3), (first - start)?.TotalSeconds);
-}
-
-sealed record TestSummary(int passed, int failed, int skipped, double elapsedSeconds, double? beforeFirstTestSeconds);

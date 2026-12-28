@@ -1,0 +1,4 @@
+{"kind":"attached","pid":42}
+{"kind":"frames","items":[{"name":"Cart.Total()","module":"Store","file":"Cart.cs","line":18},{"name":"Checkout.Run()","module":"Store","file":"Checkout.cs","line":9}]}
+{"kind":"ticks","items":[{"weight_ms":3,"threads":[{"tid":1,"active":true,"stack":[0,0,1]},{"tid":2,"active":false,"stack":[1]}]},{"weight_ms":1,"threads":[{"tid":1,"active":true,"stack":[1]}]}]}
+{"kind":"stopped","tick_count":2}
