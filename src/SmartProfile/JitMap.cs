@@ -2,6 +2,10 @@
 // virtual address in that process's perf map, never another test host's map.
 sealed class JitMap
 {
+    // Precompiled methods are reported by start address only. Larger gaps belong to unknown code.
+    private const ulong MaxPrecompiledMethodSize = 64 * 1024;
+
+    private readonly (ulong[] starts, string[] names) precompiled;
     private readonly ulong[] starts;
     private readonly (ulong end, string name)[] entries;
 
@@ -37,6 +41,7 @@ sealed class JitMap
             }
         }
 
+        precompiled = RuntimeTrace.ReadPrecompiledMethods(Path.Combine(directory, $"methods-{pid}.nettrace"));
         starts = symbols.Keys.ToArray();
         entries = symbols.Values.ToArray();
     }
@@ -49,5 +54,15 @@ sealed class JitMap
             index = ~index - 1;
         }
         return index >= 0 && address < entries[index].end ? entries[index].name : null;
+    }
+
+    public string? LookupPrecompiled(ulong address)
+    {
+        var index = Array.BinarySearch(precompiled.starts, address);
+        if (index < 0)
+        {
+            index = ~index - 1;
+        }
+        return index >= 0 && address - precompiled.starts[index] < MaxPrecompiledMethodSize ? precompiled.names[index] : null;
     }
 }

@@ -5,12 +5,15 @@
 [![.NET 10](https://img.shields.io/badge/.NET-10-512bd4)](https://dotnet.microsoft.com/download/dotnet/10.0)
 [![License](https://img.shields.io/badge/license-Apache--2.0-blue)](https://github.com/awork-io/smartprofile/blob/main/LICENSE)
 
-**Profile a .NET test run, find the expensive call path, and prove that the same tests got faster.**
+**Find what makes .NET tests and services slow, and prove that a change made them faster.**
 
 SmartProfile is a command-line profiler for developers and coding agents. Each command returns one JSON document. Start with a short ranking, then inspect callers and the work below a method without rerunning the workload.
 
 - **Capture from launch.** Follow TUnit into the child test host and include discovery, startup and teardown in the CPU recording.
-- **Attach to a live process.** Get weighted managed stacks and available source locations through SharpLsp.
+- **See inside the framework.** Precompiled methods of .NET and ASP.NET Core have real names, not only a DLL name.
+- **See compile time.** Know how much CPU the JIT compiler takes and which code causes it.
+- **Measure a change.** Run the old and new build side by side and count CPU instructions. The result says whether the change is above the noise.
+- **Attach to a live process.** Get managed stacks of a running service on Linux, macOS and Windows. No other tool is needed.
 - **Replay offline.** Inspect the same capture on another machine without a profiler, a running process or a build.
 - **Compare like for like.** Reject a timing comparison if a test disappeared, an argument changed its display name, or a passing test became a skip.
 
@@ -27,24 +30,29 @@ smartprofile report profiles/before --focus StartAsync --top 5 |
 
 Use `subtree.inclusive` to find expensive methods several calls deeper. Each row gives the share of the selected work and of the whole recording. A high percentage inside a tiny branch can have little impact on the overall run.
 
-## Try it in a minute
+## Install
 
-Install the .NET 10 SDK. From a clone, build the tool and replay the tiny synthetic checkout example. No external collector is needed for this example.
+SmartProfile needs the .NET 10 runtime or later.
 
 ```sh
-dotnet pack src/SmartProfile -c Release -o artifacts
-dotnet tool install SmartProfile --source ./artifacts --tool-path ./artifacts/bin
-./artifacts/bin/smartprofile report examples/checkout --focus Total --pretty
+dotnet tool install --global SmartProfile
+smartprofile doctor
 ```
 
-The example spends three of four active managed thread milliseconds in a recursive method. Each sample counts once for a given method, even when it appears twice on the stack.
+## Try it in a minute
+
+Clone the repository and replay the small synthetic checkout example. It needs no collector.
+
+```sh
+smartprofile report examples/checkout --focus Total --pretty
+```
+
+The example spends three of four samples in a recursive method. Each sample counts once for a given method, even when it appears twice on the stack.
 
 ```text
 Checkout.Run     ████████████████████  100% inclusive    25% self
 └─ Cart.Total    ███████████████        75% inclusive    75% self
 ```
-
-For a global install, download the package from [Releases](https://github.com/awork-io/smartprofile/releases) into an empty `packages` directory and run `dotnet tool install --global SmartProfile --source ./packages` with that directory as the source. Check your environment with `smartprofile doctor`.
 
 ## Profile a TUnit class
 
@@ -57,25 +65,38 @@ smartprofile run bin/Release/net10.0/Store.Tests.dll \
 smartprofile report profiles/before --focus CalculateTax --pretty
 ```
 
-Change one thing, rebuild with the same settings, and repeat the run into `profiles/after`. Then compare the TRX files.
+Rank the whole run first. `profile.jit` and `profile.namespaces` show costs that are spread over many methods.
 
 ```sh
-smartprofile compare profiles/before profiles/after --pretty
+smartprofile report profiles/before --top 6 | jq '.profile | {jit, namespaces}'
 ```
 
-Example output for a run that went from eight to six seconds
+For example, these rows say that the run spends most of its compile time on expression trees, which one request to a new ASP.NET Core host can trigger for every endpoint.
 
 ```json
 {
-  "schemaVersion": 1,
-  "sameOutcomes": true,
-  "before": { "passed": 12, "failed": 0, "skipped": 0, "elapsedSeconds": 8, "beforeFirstTestSeconds": 1 },
-  "after": { "passed": 12, "failed": 0, "skipped": 0, "elapsedSeconds": 6, "beforeFirstTestSeconds": 1 },
-  "elapsedChangePercent": -25
+  "jit": { "percent": 40.68, "causedBy": [{ "name": "System.Reflection.Emit.DynamicMethod::CreateDelegate", "percent": 30.29 }] },
+  "namespaces": [{ "name": "System.Linq.Expressions", "inclusivePercent": 37.65, "selfPercent": 1.22 }]
 }
 ```
 
-For performance decisions, repeat unprofiled runs in alternating order. You can compare their TRX files directly. Keep the CPU limit, build, database state and test selection consistent.
+## Prove that a change helps
+
+Keep a copy of the old output directory. Change one thing, rebuild with the same settings, and measure both builds.
+
+```sh
+smartprofile measure old/Store.Tests.dll bin/Release/net10.0/Store.Tests.dll \
+  --filter '/*/*/CheckoutTests/*' --out profiles/measure --pretty
+```
+
+```json
+{
+  "instructions": { "before": 242000000000, "after": 121000000000, "changePercent": -50, "noisePercent": 0.9, "aboveNoise": true },
+  "elapsedSeconds": { "before": 15.5, "after": 11, "changePercent": -29.03, "noisePercent": 3.1, "aboveNoise": true }
+}
+```
+
+Both builds run at the same time, so other load on the machine affects them equally. Instruction counts usually repeat within a few percent, elapsed time often varies by 10% or more. The command fails if a test disappears or changes its outcome. To test a runtime setting, pass the same DLL twice with `--candidate-env DOTNET_TieredPGO=0`.
 
 ## Inspect a running service
 
@@ -87,7 +108,8 @@ smartprofile report profiles/request --focus Serialize --top 3
 | Command | Measures | Needs |
 |---|---|---|
 | `run` | User-space CPU samples across a Linux process tree | Linux perf and a built TUnit DLL |
-| `attach` | Active managed thread time for one PID | SharpLsp engine and diagnostic access |
+| `measure` | CPU instructions, CPU time and elapsed time of two builds | Linux perf and both test DLLs |
+| `attach` | Active managed thread samples for one PID | The same user as the target process |
 | `report` | Saved stacks, hot methods and caller paths | A completed SmartProfile capture |
 | `compare` | Elapsed time and test outcomes | Two TRX files or capture directories |
 | `doctor` | Runtime and discovered collector paths | No collector |
@@ -96,7 +118,7 @@ smartprofile report profiles/request --focus Serialize --top 3
 
 ## For coding agents
 
-Keep stdout as JSON and stderr as collector diagnostics. Check the exit code, inspect `tests`, then follow a method from `profile.hottestSelf` or `profile.nonFrameworkInclusive` with `--focus`. The [v1 contract](https://github.com/awork-io/smartprofile/blob/main/docs/cli.md) explains units and errors.
+Keep stdout as JSON and stderr as collector diagnostics. Check the exit code, inspect `tests`, then read `profile.jit` and `profile.namespaces`, and follow a method with `--focus`. Use `measure` before you report an improvement. The [v1 contract](https://github.com/awork-io/smartprofile/blob/main/docs/cli.md) explains units and errors.
 
 ```sh
 smartprofile report profiles/before --top 3 | jq '.profile | {source, warnings, hottestSelf}'
@@ -106,4 +128,4 @@ smartprofile report profiles/before --top 3 | jq '.profile | {source, warnings, 
 
 Capture only workloads you control. Logs, TRX files, stack names, paths, command arguments and raw traces may contain confidential data. Keep capture directories private. Review even the compact output before sharing it.
 
-SmartProfile is maintained by [awork](https://github.com/awork-io) under [Apache-2.0](https://github.com/awork-io/smartprofile/blob/main/LICENSE). [SharpLsp](https://github.com/Nimblesite/SharpLsp) and Linux perf are optional external programs distributed separately under their own licenses.
+SmartProfile is maintained by [awork](https://github.com/awork-io) under [Apache-2.0](https://github.com/awork-io/smartprofile/blob/main/LICENSE). It uses the MIT-licensed [.NET diagnostics](https://github.com/dotnet/diagnostics) and [TraceEvent](https://github.com/microsoft/perfview) libraries. Linux perf is an optional external program under its own license.

@@ -1,5 +1,4 @@
 using System.Globalization;
-using System.Text.Json;
 
 sealed class Profile(string? focus, int top)
 {
@@ -14,11 +13,38 @@ sealed class Profile(string? focus, int top)
     private double empty;
     private double total;
     private double unresolved;
+    private double unresolvedManaged;
     private double inactive;
     private double matched;
-    private bool sharp;
+    private bool attached;
+    private readonly Dictionary<string, double> namespaces = [];
+    private readonly Dictionary<string, double> namespacesSelf = [];
+    private readonly Dictionary<string, double> compileCallers = [];
+    private double compiling;
     private readonly Dictionary<string, double> runtime = [];
     private readonly Dictionary<string, double> managed = [];
+
+    // Marks where a stack enters the JIT compiler, so compile time stays visible without native symbols.
+    private const string JitCompiler = "[JIT compiler]";
+
+    // Almost every test stack contains these. They say nothing about the work.
+    private static readonly string[] Plumbing =
+        ["System.Threading", "System.Runtime.CompilerServices", "TUnit", "Microsoft.Testing"];
+
+    private static bool IsManaged(string frame)
+    {
+        var separator = frame.IndexOf("::", StringComparison.Ordinal);
+        return separator > 0 && frame.AsSpan(0, separator).Contains('.');
+    }
+
+    private static string? Namespace(string frame)
+    {
+        var type = frame[..frame.IndexOf("::", StringComparison.Ordinal)];
+        var end = type.IndexOfAny(['[', '`', '+', '<']);
+        var dot = (end < 0 ? type : type[..end]).LastIndexOf('.');
+        var name = dot > 0 ? type[..dot] : null;
+        return Plumbing.Any(p => name == p || name?.StartsWith(p + ".") == true) ? null : name;
+    }
 
     private static void Add(Dictionary<string, double> counts, string key, double weight)
     {
@@ -35,7 +61,7 @@ sealed class Profile(string? focus, int top)
         total += weight;
         Add(modules, module, weight);
         Add(self, frames[0], weight);
-        if (!sharp)
+        if (!attached)
         {
             var category = module switch
             {
@@ -50,6 +76,7 @@ sealed class Profile(string? focus, int top)
         if (frames[0].StartsWith("[unknown]"))
         {
             unresolved += weight;
+            unresolvedManaged += module == "JIT code" || module.EndsWith(".dll") ? weight : 0;
         }
 
         foreach (var frame in frames.Distinct())
@@ -57,12 +84,28 @@ sealed class Profile(string? focus, int top)
             if (!frame.StartsWith("[unknown]"))
             {
                 Add(inclusive, frame, weight);
-                if ((sharp || frame.Contains("::")) && frame.Contains('.') && !frame.StartsWith("System.")
+                if (IsManaged(frame) && !frame.StartsWith("System.")
                     && !frame.StartsWith("Microsoft.") && !frame.StartsWith("TUnit.") && !frame.StartsWith("Interop."))
                 {
                     Add(managed, frame, weight);
                 }
             }
+        }
+
+        var nearest = frames.Find(IsManaged);
+        if (nearest != null && Namespace(nearest) is { } own)
+        {
+            Add(namespacesSelf, own, weight);
+        }
+        foreach (var name in frames.Where(IsManaged).Select(Namespace).OfType<string>().Distinct())
+        {
+            Add(namespaces, name, weight);
+        }
+        var compiler = frames.IndexOf(JitCompiler);
+        if (compiler >= 0)
+        {
+            compiling += weight;
+            Add(compileCallers, frames.Skip(compiler).FirstOrDefault(IsManaged) ?? "[background compilation]", weight);
         }
 
         if (!string.IsNullOrEmpty(focus))
@@ -86,13 +129,13 @@ sealed class Profile(string? focus, int top)
 
     private IEnumerable<string> Warnings()
     {
-        if (sharp)
+        if (attached)
         {
             yield return "Managed thread samples exclude native work and do not measure scheduled CPU.";
         }
-        if (unresolved / total > 0.1)
+        if (unresolvedManaged / total > 0.1)
         {
-            yield return "Over 10% of leaf samples lack symbols. Check JIT maps and native debug files.";
+            yield return "Over 10% of samples end in .NET code without a name. Check the perf map and methods trace in the capture directory.";
         }
         if (focus != null && matched == 0)
         {
@@ -117,16 +160,20 @@ sealed class Profile(string? focus, int top)
 
         return new
         {
-            source = sharp ? "SharpLsp managed thread time" : "Linux perf user CPU",
+            source = attached ? "EventPipe managed thread samples" : "Linux perf user CPU",
             warnings = Warnings(),
-            unit = sharp ? "active managed thread ms" : "samples",
+            unit = "samples",
             weight = Math.Round(total, 2),
             processes,
-            inactiveThreadMs = sharp ? (double?)Math.Round(inactive, 2) : null,
+            inactiveThreadSamples = attached ? (double?)inactive : null,
             unresolvedLeafPercent = Percent(unresolved),
             emptyStackWeight = empty,
             runtimeLeafBreakdown = Top(runtime),
             leafModules = Top(modules),
+            jit = attached ? null : new { percent = Percent(compiling), causedBy = Top(compileCallers) },
+            namespaces = namespaces.OrderByDescending(x => x.Value).Take(top)
+                .Select(x => new { name = x.Key, inclusivePercent = Percent(x.Value),
+                    selfPercent = Percent(namespacesSelf.GetValueOrDefault(x.Key)) }).ToArray(),
             hottestSelf = Top(self),
             hottestInclusive = Top(inclusive),
             nonFrameworkInclusive = Top(managed),
@@ -143,81 +190,12 @@ sealed class Profile(string? focus, int top)
         };
     }
 
-    public void ReadSharp(string path)
-    {
-        sharp = true;
-        var frames = new List<(string name, string module)>();
-        var stopped = false;
-        long ticks = 0;
-        var target = 0;
-        foreach (var line in File.ReadLines(path))
-        {
-            using var json = JsonDocument.Parse(line);
-            var message = json.RootElement;
-            switch (message.GetProperty("kind").GetString())
-            {
-                case "attached":
-                    target = message.GetProperty("pid").GetInt32();
-                    processes.Add(target, 0);
-                    break;
-                case "frames":
-                    foreach (var frame in message.GetProperty("items").EnumerateArray())
-                    {
-                        var name = (frame.GetProperty("name").GetString() ?? "[unknown]").Split('(')[0];
-                        if (frame.TryGetProperty("file", out var file) && file.GetString() != null)
-                        {
-                            name += $" ({Path.GetFileName(file.GetString())}:{(frame.TryGetProperty("line", out var number) ? number.ToString() : "?")})";
-                        }
-                        frames.Add((name, frame.TryGetProperty("module", out var module) ? module.GetString() ?? "?" : "?"));
-                    }
-                    break;
-                case "ticks":
-                    foreach (var tick in message.GetProperty("items").EnumerateArray())
-                    {
-                        ticks++;
-                        var weight = tick.GetProperty("weight_ms").GetDouble();
-                        if (weight <= 0 || !double.IsFinite(weight))
-                        {
-                            throw new InvalidDataException("Expected a positive tick weight.");
-                        }
-                        foreach (var thread in tick.GetProperty("threads").EnumerateArray())
-                        {
-                            if (!thread.GetProperty("active").GetBoolean())
-                            {
-                                inactive += weight;
-                                continue;
-                            }
-
-                            var stack = thread.GetProperty("stack").EnumerateArray().Select(i => frames[i.GetInt32()]).ToList();
-                            if (stack.Count == 0)
-                            {
-                                empty += weight;
-                            }
-                            else
-                            {
-                                processes[target]++;
-                                Sample(stack.Select(x => x.name).ToList(), stack[0].module, weight);
-                            }
-                        }
-                    }
-                    break;
-                case "stopped":
-                    stopped = message.GetProperty("tick_count").GetInt64() == ticks;
-                    break;
-                case "failure":
-                    throw new InvalidDataException(line);
-            }
-        }
-
-        if (!stopped)
-        {
-            throw new InvalidDataException("Incomplete SharpLsp capture.");
-        }
-    }
-
     // Resolve once during capture. Replaying a saved profile requires neither perf nor a running target.
-    public void Replay(StreamReader input)
+    public void Replay(TextReader input, AttachInfo? attach)
     {
+        attached = attach != null;
+        inactive = attach?.InactiveSamples ?? 0;
+        empty = attach?.EmptySamples ?? 0;
         while (input.ReadLine() is { } line)
         {
             var fields = line.Split('\t');
@@ -237,8 +215,19 @@ sealed class Profile(string? focus, int top)
         var stack = new List<string>();
         var module = "unknown";
         var pid = 0;
+        var inCompiler = false;
+        JitMap MapFor(int process)
+        {
+            if (!maps.TryGetValue(process, out var map))
+            {
+                map = new JitMap(directory, process, output != null);
+                maps.Add(process, map);
+            }
+            return map;
+        }
         void Flush()
         {
+            inCompiler = false;
             if (stack.Count > 0)
             {
                 processes[pid] = processes.GetValueOrDefault(pid) + 1;
@@ -281,15 +270,20 @@ sealed class Profile(string? focus, int top)
             var name = line[(address.Length + 1)..location].Trim();
             if (image.StartsWith("memfd:doublemapper") || image.StartsWith("perf-"))
             {
-                if (!maps.TryGetValue(pid, out var map))
-                {
-                    map = new JitMap(directory, pid, output != null);
-                    maps.Add(pid, map);
-                }
-
-                name = map.Lookup(ulong.Parse(address, NumberStyles.HexNumber)) ?? name;
+                name = MapFor(pid).Lookup(ulong.Parse(address, NumberStyles.HexNumber)) ?? name;
                 image = "JIT code";
             }
+            else if (image.EndsWith(".dll"))
+            {
+                name = MapFor(pid).LookupPrecompiled(ulong.Parse(address, NumberStyles.HexNumber)) ?? name;
+            }
+
+            var isCompiler = image == "libclrjit.so";
+            if (inCompiler && !isCompiler)
+            {
+                stack.Add(JitCompiler);
+            }
+            inCompiler = isCompiler;
 
             if (stack.Count == 0)
             {

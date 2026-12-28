@@ -1,16 +1,17 @@
-Profile TUnit from startup on Linux, attach to a live .NET process with SharpLsp, replay saved profiles, and compare TRX results. The CLI emits versioned JSON for developers and agents.
+Find what makes .NET tests and services slow, and prove that a change made them faster.
 
-### Install from this release
+### New in 0.3.0
 
-With the .NET 10 SDK and GitHub CLI installed, run the following in a fresh directory.
+- **`measure`** runs an old and a new build side by side, counts CPU instructions, and says whether the change is above the noise.
+- **Framework methods have names.** Precompiled .NET and ASP.NET Core methods no longer show as `[unknown] <dll>`.
+- **`jit` and `namespaces`** show compile time, its cause, and costs that are spread over many methods.
+- **`attach` needs no other tool.** It uses the .NET diagnostics port. SharpLsp is no longer used. Attach captures from earlier versions cannot be replayed, and `inactiveThreadMs` is now `inactiveThreadSamples`.
+
+### Install
 
 ```sh
-gh release download v0.1.0 -R awork-io/smartprofile -p '*.nupkg' -p SHA256SUMS
-sha256sum -c SHA256SUMS
-dotnet tool install --global SmartProfile --source . --version 0.1.0
+dotnet tool install --global SmartProfile --version 0.3.0
 smartprofile doctor
 ```
 
-[Collector setup](https://github.com/awork-io/smartprofile/blob/v0.1.0/docs/collectors.md) · [Command reference](https://github.com/awork-io/smartprofile/blob/v0.1.0/docs/cli.md)
-
-Linux perf and the SharpLsp engine are installed separately. Live attach reports active managed thread time. Linux launch capture reports sampled user CPU. Keep raw captures private.
+[Collector setup](https://github.com/awork-io/smartprofile/blob/v0.3.0/docs/collectors.md) · [Command reference](https://github.com/awork-io/smartprofile/blob/v0.3.0/docs/cli.md)

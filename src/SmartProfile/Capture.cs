@@ -4,14 +4,14 @@ using System.Text.Json;
 
 static class Capture
 {
-    private static string Perf => Environment.GetEnvironmentVariable("PERF") ?? "perf";
+    internal static string Perf => Environment.GetEnvironmentVariable("PERF") ?? "perf";
 
     internal static object Doctor()
     {
         static string? Locate(string tool)
         {
             var dirs = (Environment.GetEnvironmentVariable("PATH") ?? "").Split(Path.PathSeparator);
-            return dirs.Select(dir => Path.Combine(dir, tool)).FirstOrDefault(File.Exists);
+            return File.Exists(tool) ? tool : dirs.Select(dir => Path.Combine(dir, tool)).FirstOrDefault(File.Exists);
         }
         return new
         {
@@ -19,9 +19,17 @@ static class Capture
             runtime = Environment.Version.ToString(),
             linux = OperatingSystem.IsLinux(),
             perf = Locate(Perf),
-            sharpLsp = Locate(Environment.GetEnvironmentVariable("SHARPLSP_ENGINE") ?? "lsp-profiler-dotnet-engine"),
+            instructionCounter = OperatingSystem.IsLinux() && Locate(Perf) != null && Measurement.CountsInstructions(Perf),
             symbolRoot = Environment.GetEnvironmentVariable("PERF_SYMFS")
         };
+    }
+
+    private static void CheckSymbolRoot()
+    {
+        if (Environment.GetEnvironmentVariable("PERF_SYMFS") is { Length: > 0 } root && !Directory.Exists(root))
+        {
+            throw new ArgumentException($"PERF_SYMFS is not a directory. Found {root}");
+        }
     }
 
     private static Process Start(string tool, params string[] arguments)
@@ -43,9 +51,10 @@ static class Capture
         {
             throw new ArgumentException("run requires Linux perf. Use attach for a running .NET process.");
         }
-        using var child = Start(Perf, "record", "-o", file, "-e", "cpu-clock:u", "-F", "199", "--call-graph", "fp",
-            "--", "env", "DOTNET_PerfMapEnabled=3", "dotnet", dll, "--treenode-filter", filter, "--report-trx",
-            "--results-directory", directory);
+        CheckSymbolRoot();
+        using var child = Start(Perf, ["record", "-o", file, "-e", "cpu-clock:u", "-F", "199", "--call-graph", "fp",
+            "--", "env", .. RuntimeTrace.EnvironmentFor(directory), "DOTNET_PerfMapEnabled=3", "dotnet", dll, "--treenode-filter", filter, "--report-trx",
+            "--results-directory", directory]);
         await using var log = File.Create(Path.Combine(directory, "tests.log"));
         await child.StandardOutput.BaseStream.CopyToAsync(log);
         await child.WaitForExitAsync();
@@ -57,20 +66,21 @@ static class Capture
         return child.ExitCode;
     }
 
-    public static async Task ReadPerf(string directory, Profile report, bool capture)
+    public static async Task ReadStacks(string directory, Profile report, bool capture)
     {
-        var archive = Path.Combine(directory, "stacks.tsv.gz");
+        var archive = Path.Combine(directory, RuntimeTrace.StackArchive);
+        var attach = Path.Combine(directory, RuntimeTrace.AttachFile);
         if (!capture && File.Exists(archive))
         {
             using var reader = new StreamReader(new GZipStream(File.OpenRead(archive), CompressionMode.Decompress));
-            report.Replay(reader);
+            report.Replay(reader, File.Exists(attach) ? JsonSerializer.Deserialize<AttachInfo>(await File.ReadAllTextAsync(attach)) : null);
             return;
         }
 
         var data = Path.Combine(directory, "perf.data");
         if (!File.Exists(data))
         {
-            throw new InvalidDataException("Expected perf.data or sharp.ndjson.");
+            throw new InvalidDataException("Expected stacks.tsv.gz or perf.data.");
         }
 
         List<string> options = ["script", "-i", data, "-F", "pid,time,event,ip,sym,dso"];
@@ -104,52 +114,6 @@ static class Capture
             {
                 child.Kill();
             }
-        }
-    }
-
-    public static async Task Attach(int pid, int seconds, string directory)
-    {
-        var engine = Environment.GetEnvironmentVariable("SHARPLSP_ENGINE") ?? "lsp-profiler-dotnet-engine";
-        using var child = Start(engine, "cpu", "--pid", pid.ToString());
-        try
-        {
-            await using var log = File.CreateText(Path.Combine(directory, "sharp.ndjson"));
-            var first = await child.StandardOutput.ReadLineAsync().WaitAsync(TimeSpan.FromSeconds(15));
-            using var handshake = JsonDocument.Parse(first ?? throw new InvalidDataException("SharpLsp exited before attaching."));
-            if (handshake.RootElement.GetProperty("kind").GetString() != "attached")
-            {
-                throw new InvalidDataException(first);
-            }
-
-            await log.WriteLineAsync(first);
-            await log.FlushAsync();
-            var copy = CopyLines(child.StandardOutput, log);
-            var done = child.WaitForExitAsync();
-            if (await Task.WhenAny(done, Task.Delay(TimeSpan.FromSeconds(seconds))) != done && !child.HasExited)
-            {
-                await child.StandardInput.WriteLineAsync("stop");
-            }
-
-            await Task.WhenAll(copy, done).WaitAsync(TimeSpan.FromSeconds(60));
-            if (child.ExitCode != 0)
-            {
-                throw new InvalidDataException($"SharpLsp exited with {child.ExitCode}. Inspect {directory}/sharp.ndjson");
-            }
-        }
-        finally
-        {
-            if (!child.HasExited)
-            {
-                child.Kill();
-            }
-        }
-    }
-
-    private static async Task CopyLines(StreamReader input, StreamWriter output)
-    {
-        while (await input.ReadLineAsync() is { } line)
-        {
-            await output.WriteLineAsync(line);
         }
     }
 }

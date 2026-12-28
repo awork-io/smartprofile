@@ -6,15 +6,18 @@ SmartProfile — CPU profiles for .NET tests and live processes
   smartprofile run <tests.dll> --filter <TUnit pattern> --out <new directory>
   smartprofile attach <pid> --seconds <1..3600> --out <new directory>
   smartprofile report <directory> [--focus <method>]
+  smartprofile measure <old tests.dll> <new tests.dll> --filter <TUnit pattern> --out <new directory>
   smartprofile compare <baseline> <candidate>
   smartprofile doctor
 
 Options   --pretty       Indent JSON
           --top <1..50>  Maximum rows per ranking (default 8)
           --focus <text> Show callers and work below matching methods (case-insensitive)
+          --rounds <1..20>  Measured runs per build (default 3)
+          --candidate-env <NAME=value>  Set a variable only for the new build
           --version      Print the tool version
 
-Run uses Linux perf. Attach uses the SharpLsp profiler engine. Compare accepts
+Run and measure use Linux perf. Attach works on every platform. Compare accepts
 capture directories or individual TRX files. Use doctor to check dependencies.
 Exit codes   0 success   1 tests failed or no pass   2 invalid input or capture
 """;
@@ -53,7 +56,8 @@ try
         var allowed = (args[0], key) switch
         {
             ("run", "--filter") or ("attach", "--seconds") => true,
-            ("run" or "attach", "--out") => true,
+            ("measure", "--filter" or "--rounds" or "--candidate-env") => true,
+            ("run" or "attach" or "measure", "--out") => true,
             ("run" or "attach" or "report", "--focus" or "--top") => true,
             _ => false
         };
@@ -84,14 +88,22 @@ try
             var after = TestRun.Load(candidate);
             Write(TestRun.Compare(before, after));
             return before.Healthy && after.Healthy ? 0 : 1;
+        case ("measure", [var oldDll, var newDll]):
+            var rounds = int.Parse(options.GetValueOrDefault("--rounds", "3"));
+            var variable = options.GetValueOrDefault("--candidate-env");
+            if (rounds is < 1 or > 20 || variable?.IndexOf('=') is <= 0)
+            {
+                throw new ArgumentException("--rounds must be between 1 and 20, and --candidate-env needs NAME=value.");
+            }
+            var measurement = new Measurement(TestDll(oldDll), TestDll(newDll), Require("--filter"), variable);
+            var (healthy, measured) = await measurement.Run(rounds, CreateDirectory(Require("--out")));
+            Write(measured);
+            return healthy ? 0 : 1;
         case ("run", [var dll]):
             var filter = Require("--filter");
-            if (!File.Exists(dll) || !dll.EndsWith(".dll", StringComparison.OrdinalIgnoreCase))
-            {
-                throw new ArgumentException("Supply an existing built TUnit test DLL.");
-            }
+            var testDll = TestDll(dll);
             directory = CreateDirectory(Require("--out"));
-            exit = await Capture.Run(Path.GetFullPath(dll), filter, directory);
+            exit = await Capture.Run(testDll, filter, directory);
             break;
         case ("attach", [var process]) when int.TryParse(process, out var pid) && pid > 0:
             var seconds = int.Parse(Require("--seconds"));
@@ -100,7 +112,7 @@ try
                 throw new ArgumentException("--seconds must be between 1 and 3600.");
             }
             directory = CreateDirectory(Require("--out"));
-            await Capture.Attach(pid, seconds, directory);
+            await RuntimeTrace.Attach(pid, seconds, directory);
             break;
         case ("report", [var path]):
             directory = Path.GetFullPath(path);
@@ -110,15 +122,7 @@ try
     }
 
     var report = new Profile(options.GetValueOrDefault("--focus"), top);
-    var trace = Path.Combine(directory, "sharp.ndjson");
-    if (File.Exists(trace))
-    {
-        report.ReadSharp(trace);
-    }
-    else
-    {
-        await Capture.ReadPerf(directory, report, args[0] == "run");
-    }
+    await Capture.ReadStacks(directory, report, args[0] == "run");
 
     var tests = Directory.GetFiles(directory, "*.trx").Select(TestRun.Load).ToArray();
     Write(new { schemaVersion = 1, directory, tests = tests.Select(t => t.Summary), profile = report.Summary() });
@@ -126,7 +130,7 @@ try
 }
 catch (Exception error) when (error is IOException or InvalidDataException or System.ComponentModel.Win32Exception
     or JsonException or UnauthorizedAccessException or System.Xml.XmlException or FormatException or TimeoutException
-    or ArgumentException or OverflowException or KeyNotFoundException or InvalidOperationException or IndexOutOfRangeException)
+    or Microsoft.Diagnostics.NETCore.Client.DiagnosticsClientException or ArgumentException or OverflowException or KeyNotFoundException or InvalidOperationException or IndexOutOfRangeException)
 {
     var code = error switch
     {
@@ -138,6 +142,13 @@ catch (Exception error) when (error is IOException or InvalidDataException or Sy
     };
     Write(new { schemaVersion = 1, error = new { code, message = error.Message } });
     return 2;
+}
+
+static string TestDll(string path)
+{
+    return File.Exists(path) && path.EndsWith(".dll", StringComparison.OrdinalIgnoreCase)
+        ? Path.GetFullPath(path)
+        : throw new ArgumentException($"Supply an existing built TUnit test DLL. Not found at {path}");
 }
 
 static string CreateDirectory(string output)

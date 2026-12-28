@@ -5,8 +5,7 @@ profiles/
 *.data
 *.trx
 *.nettrace
-*.ndjson
 *.tsv.gz
 perf-*.map
-!examples/checkout/sharp.ndjson
+!examples/checkout/stacks.tsv.gz
 __pycache__/

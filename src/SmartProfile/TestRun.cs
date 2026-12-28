@@ -7,6 +7,7 @@ sealed class TestRun
     private readonly double? startup;
     private int Passed => cases.Count(c => c.Outcome == "Passed");
     private int Skipped => cases.Count(c => c.Outcome == "NotExecuted");
+    internal double Elapsed => elapsed;
     internal bool Healthy => Passed > 0 && Passed + Skipped == cases.Count;
     internal object Summary => new
     {
@@ -55,12 +56,22 @@ sealed class TestRun
         }
     }
 
+    internal void RequireSameCases(TestRun other)
+    {
+        if (cases.Order().SequenceEqual(other.cases.Order()))
+        {
+            return;
+        }
+
+        var examples = cases.Except(other.cases).Select(c => $"only before: {c.Class}.{c.Name} {c.Outcome}").Take(3)
+            .Concat(other.cases.Except(cases).Select(c => $"only after: {c.Class}.{c.Name} {c.Outcome}").Take(3));
+        throw new InvalidDataException(
+            $"Different classes, cases, counts or outcomes. Compare the same tests. {string.Join("; ", examples)}");
+    }
+
     internal static object Compare(TestRun before, TestRun after)
     {
-        if (!before.cases.Order().SequenceEqual(after.cases.Order()))
-        {
-            throw new InvalidDataException("Different classes, cases, counts or outcomes. Compare the same tests.");
-        }
+        before.RequireSameCases(after);
 
         return new
         {
