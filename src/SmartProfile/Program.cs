@@ -7,6 +7,7 @@ SmartProfile — CPU profiles for .NET tests and live processes
   smartprofile attach <pid> --seconds <1..3600> --out <new directory>
   smartprofile report <directory> [--focus <method>]
   smartprofile measure <old tests.dll> <new tests.dll> --filter <TUnit pattern> --out <new directory>
+  smartprofile timeline <run>
   smartprofile compare <baseline> <candidate>
   smartprofile doctor
 
@@ -17,8 +18,8 @@ Options   --pretty       Indent JSON
           --candidate-env <NAME=value>  Set a variable only for the new build
           --version      Print the tool version
 
-Run and measure use Linux perf. Attach works on every platform. Compare accepts
-capture directories or individual TRX files. Use doctor to check dependencies.
+Run and measure use Linux perf. Attach works on every platform. Compare and
+timeline accept a capture directory or a TRX file, also one from CI. Use doctor to check dependencies.
 Exit codes   0 success   1 tests failed or no pass   2 invalid input or capture
 """;
 
@@ -58,7 +59,7 @@ try
             ("run", "--filter") or ("attach", "--seconds") => true,
             ("measure", "--filter" or "--rounds" or "--candidate-env") => true,
             ("run" or "attach" or "measure", "--out") => true,
-            ("run" or "attach" or "report", "--focus" or "--top") => true,
+            ("run" or "attach" or "report", "--focus" or "--top") or ("timeline", "--top") => true,
             _ => false
         };
         if (!allowed || ++i >= args.Length || string.IsNullOrWhiteSpace(args[i]) ||
@@ -88,6 +89,9 @@ try
             var after = TestRun.Load(candidate);
             Write(TestRun.Compare(before, after));
             return before.Healthy && after.Healthy ? 0 : 1;
+        case ("timeline", [var run]):
+            Write(Timeline.Read(run, top));
+            return 0;
         case ("measure", [var oldDll, var newDll]):
             var rounds = int.Parse(options.GetValueOrDefault("--rounds", "3"));
             var variable = options.GetValueOrDefault("--candidate-env");

@@ -15,18 +15,17 @@ sealed class TestRun
         elapsedSeconds = Math.Round(elapsed, 3), beforeFirstTestSeconds = startup
     };
 
-    internal static TestRun Load(string path)
+    internal static TestRun Load(string path) => new(FindFile(path));
+
+    internal static string FindFile(string path)
     {
-        if (Directory.Exists(path))
+        if (!Directory.Exists(path))
         {
-            var files = Directory.GetFiles(path, "*.trx");
-            if (files.Length != 1)
-            {
-                throw new InvalidDataException("Expected one TRX per capture directory.");
-            }
-            path = files[0];
+            return path;
         }
-        return new TestRun(path);
+
+        var files = Directory.GetFiles(path, "*.trx");
+        return files.Length == 1 ? files[0] : throw new InvalidDataException("Expected one TRX per capture directory.");
     }
 
     private TestRun(string path)

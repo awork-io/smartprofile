@@ -111,6 +111,7 @@ smartprofile report profiles/request --focus Serialize --top 3
 | `measure` | CPU instructions, CPU time and elapsed time of two builds | Linux perf and both test DLLs |
 | `attach` | Active managed thread samples for one PID | The same user as the target process |
 | `report` | Saved stacks, hot methods and caller paths | A completed SmartProfile capture |
+| `timeline` | Active tests over time, idle start, slow classes and image pulls | A TRX file, also one from CI |
 | `compare` | Elapsed time and test outcomes | Two TRX files or capture directories |
 | `doctor` | Runtime and discovered collector paths | No collector |
 

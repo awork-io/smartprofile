@@ -7,6 +7,7 @@ smartprofile run <tests.dll> --filter <pattern> --out <directory>
 smartprofile attach <pid> --seconds <1..3600> --out <directory>
 smartprofile report <directory>
 smartprofile measure <old tests.dll> <new tests.dll> --filter <pattern> --out <directory> [--rounds 1..20] [--candidate-env NAME=value]
+smartprofile timeline <run> [--top 1..50]
 smartprofile compare <before> <after>
 smartprofile doctor
 ```
@@ -39,6 +40,8 @@ Commands emit one JSON document with `schemaVersion: 1`. Help and version are pl
 Each subtree row gives both `percentOfFocus` and `percentOfTotal`. For example, a method in half of a 20% subtree accounts for 10% of all weight. Each ranking respects `--top`. Recursion counts once toward the match, even when several frames contain the search text.
 
 `measure` runs both builds at the same time, three rounds by default. `instructions`, `cpuSeconds` and `elapsedSeconds` each give the median `before` and `after`, the signed `changePercent`, and `noisePercent`, the largest spread within one build. `aboveNoise` is true when the change is larger than that spread. With one round both noise fields are null. `instructions` is null without a hardware counter. The command stops after the first round in which a class, case or outcome differs, and names examples.
+
+`timeline` reads one TRX and shows wall time, not CPU time. `steps` splits the run into 20 equal parts. `activeTests` is the average number of tests in progress, `started` counts tests that began in the step, and `busiestClasses` names up to three classes. A low `activeTests` means that tests wait for a start hook, a parallel limit or each other. `testSeconds` adds up test durations, so parallel tests can exceed the elapsed time. `imagePulls` comes from Testcontainers output and gives the time since its previous log line in the same test output, or in any output when there is none. Treat it as an estimate. The command exits with 0 for readable runs, even when tests failed.
 
 `compare` requires exactly one TRX per input. It compares the multiset of class, displayed case name and outcome, including duplicates. The signed change is 100 × (after / before − 1). Negative is faster. A successful comparison cannot establish equivalent hardware, inputs or build configuration.
 

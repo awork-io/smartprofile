@@ -38,6 +38,27 @@ class CliTests(unittest.TestCase):
         self.assertEqual(data["elapsedChangePercent"], -25)
         self.assertEqual(data["after"]["beforeFirstTestSeconds"], 1)
 
+    def test_timeline_shows_idle_start_and_image_pulls(self):
+        path = self.root / "ci.trx"
+        path.write_text("""<TestRun xmlns="http://microsoft.com/schemas/VisualStudio/TeamTest/2010">
+            <Times start="2026-01-01T10:00:00Z" finish="2026-01-01T10:00:20Z"/>
+            <Results>
+            <UnitTestResult testId="A" testName="one" outcome="Passed" startTime="2026-01-01T10:00:10Z" endTime="2026-01-01T10:00:20Z"><Output><StdOut>[testcontainers.org 00:00:00.50] Connected to Docker
+[testcontainers.org 00:00:08.00] Docker image example/sql:1 created</StdOut></Output></UnitTestResult>
+            <UnitTestResult testId="B" testName="two" outcome="Passed" startTime="2026-01-01T10:00:10Z" endTime="2026-01-01T10:00:15Z"/>
+            </Results>
+            <TestDefinitions><UnitTest id="A"><TestMethod className="App.Slow"/></UnitTest>
+            <UnitTest id="B"><TestMethod className="App.Fast"/></UnitTest></TestDefinitions>
+            </TestRun>""")
+        data = self.cli("timeline", path, "--top", "1")
+        self.assertEqual(data["tests"]["beforeFirstTestSeconds"], 10)
+        self.assertEqual([s["activeTests"] for s in data["steps"]], [0] * 10 + [2] * 5 + [1] * 5)
+        self.assertEqual(data["steps"][10]["busiestClasses"], ["App.Slow", "App.Fast"])
+        self.assertEqual(data["steps"][10]["started"], 2)
+        self.assertEqual(data["averageActiveTests"], 0.8)
+        self.assertEqual(data["imagePulls"], [{"image": "example/sql:1", "seconds": 7.5}])
+        self.assertEqual(data["slowestClasses"], [{"name": "App.Slow", "tests": 1, "testSeconds": 10}])
+
     def test_refuse_different_selections_and_outcomes(self):
         for other in (self.trx("b", 4, case="two"), self.trx("c", 2, "NotExecuted")):
             error = self.cli("compare", self.trx("a", 8), other, status=2)
