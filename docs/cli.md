@@ -10,7 +10,7 @@ smartprofile compare <before> <after>
 smartprofile doctor
 ```
 
-Use `--pretty` on any command. The first three commands accept `--top 1..50` (default 8) and `--focus text`. Focus matches a method substring without regard to case. The first match from the leaf contributes its weight once. Arrows point from the matched method to its callers. Overloads can share a display name.
+Use `--pretty` on any command. The first three commands accept `--top 1..50` (default 8) and `--focus text`. Focus matches a method substring without regard to case. Each stack contributes once. Caller paths start at the match closest to the leaf. The subtree uses the outermost match. Arrows point from the matched method to its callers. Overloads can share a display name.
 
 ## Output
 
@@ -28,6 +28,12 @@ Commands emit one JSON document with `schemaVersion: 1`. Help and version are pl
 | `inactiveThreadMs`, `emptyStackWeight` | Excluded SharpLsp weights. Inactive time sums across threads and can exceed elapsed time. |
 | `unresolvedLeafPercent`, `warnings` | Symbol gaps and interpretation limits. Truncated call chains may still resolve the leaf. |
 | `focus`, `matchedPercent`, `callers` | Matched share of all included weight and up to four frames per path. |
+| `subtree.weight` | Weight of matching stacks. The subtree is null for an absent or unmatched focus. |
+| `subtree.children` | Direct calls beneath the outermost match, including `[self]` when it is the leaf. |
+| `subtree.inclusive` | Descendants anywhere below that match, counted once per distinct name per stack. Shares can overlap. |
+| `subtree.self` | Leaf methods where the matched stacks spent their time. |
+
+Each subtree row gives both `percentOfFocus` and `percentOfTotal`. For example, a method in half of a 20% subtree accounts for 10% of all weight. Each ranking respects `--top`. Recursion counts once toward the match, even when several frames contain the search text.
 
 `compare` requires exactly one TRX per input. It compares the multiset of class, displayed case name and outcome, including duplicates. The signed change is 100 × (after / before − 1). Negative is faster. A successful comparison cannot establish equivalent hardware, inputs or build configuration.
 

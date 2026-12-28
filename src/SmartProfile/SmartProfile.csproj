@@ -17,7 +17,7 @@
     <PackageRequireLicenseAcceptance>false</PackageRequireLicenseAcceptance>
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
     <RollForward>Major</RollForward>
-    <Version>0.1.0</Version>
+    <Version>0.2.0</Version>
     <Description>Measure TUnit CPU profiles and inspect live .NET processes from the command line.</Description>
   </PropertyGroup>
   <ItemGroup>

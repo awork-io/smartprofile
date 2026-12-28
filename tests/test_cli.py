@@ -48,9 +48,28 @@ class CliTests(unittest.TestCase):
         self.assertEqual(profile["matchedPercent"], 75)
         self.assertEqual(profile["inactiveThreadMs"], 3)
         self.assertEqual(profile["weight"], 4)
+        self.assertEqual(profile["subtree"]["weight"], 3)
+        self.assertEqual(profile["subtree"]["self"][0]["percentOfFocus"], 100)
         self.assertEqual(profile["hottestInclusive"][0]["percent"], 100)
         self.assertEqual(profile["hottestInclusive"][1]["percent"], 75)
         self.assertIn("Checkout", profile["callers"][0]["name"])
+
+    def test_focus_attributes_each_stack_once(self):
+        with gzip.open(self.root / "stacks.tsv.gz", "wt") as f:
+            f.write("123\tapp\tRead\tRead\tOpen\tStart\tStart\n")
+            f.write("123\tapp\tStart\n")
+            f.write("123\tapp\tOther\n")
+        result = self.cli("report", self.root, "--focus", "start")["profile"]
+        self.assertEqual(result["matchedPercent"], 66.67)
+        tree = result["subtree"]
+        self.assertEqual(tree["weight"], 2)
+        self.assertEqual({row["name"] for row in tree["children"]}, {"Start", "[self]"})
+        self.assertEqual({row["name"] for row in tree["self"]}, {"Start", "Read"})
+        self.assertEqual(len(tree["inclusive"]), 3)
+        for row in tree["inclusive"]:
+            self.assertEqual(row["percentOfFocus"], 50)
+            self.assertEqual(row["percentOfTotal"], 33.33)
+        self.assertIsNone(self.cli("report", self.root, "--focus", "Missing")["profile"]["subtree"])
 
     def test_failed_tests_stay_failed_on_replay(self):
         self.trx("case.trx", 5, "Failed")

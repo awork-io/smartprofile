@@ -7,7 +7,7 @@
 
 **Profile a .NET test run, find the expensive call path, and prove that the same tests got faster.**
 
-SmartProfile is a command-line profiler for developers and coding agents. Each command returns one JSON document. Start with a short ranking, then ask for callers without rerunning the workload.
+SmartProfile is a command-line profiler for developers and coding agents. Each command returns one JSON document. Start with a short ranking, then inspect callers and the work below a method without rerunning the workload.
 
 - **Capture from launch.** Follow TUnit into the child test host and include discovery, startup and teardown in the CPU recording.
 - **Attach to a live process.** Get weighted managed stacks and available source locations through SharpLsp.
@@ -15,6 +15,17 @@ SmartProfile is a command-line profiler for developers and coding agents. Each c
 - **Compare like for like.** Reject a timing comparison if a test disappeared, an argument changed its display name, or a passing test became a skip.
 
 [Command reference](https://github.com/awork-io/smartprofile/blob/main/docs/cli.md) · [Collector setup](https://github.com/awork-io/smartprofile/blob/main/docs/collectors.md) · [Example capture](https://github.com/awork-io/smartprofile/tree/main/examples/checkout)
+
+## Where does startup time go?
+
+Focus on a startup method to separate the code that called it from the work it triggered.
+
+```sh
+smartprofile report profiles/before --focus StartAsync --top 5 |
+  jq '.profile | {matchedPercent, callers, work: .subtree.children, leaves: .subtree.self}'
+```
+
+Use `subtree.inclusive` to find expensive methods several calls deeper. Each row gives the share of the selected work and of the whole recording. A high percentage inside a tiny branch can have little impact on the overall run.
 
 ## Try it in a minute
 

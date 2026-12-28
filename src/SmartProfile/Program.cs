@@ -11,7 +11,7 @@ SmartProfile — CPU profiles for .NET tests and live processes
 
 Options   --pretty       Indent JSON
           --top <1..50>  Maximum rows per ranking (default 8)
-          --focus <text> Show caller paths for a case-insensitive method substring
+          --focus <text> Show callers and work below matching methods (case-insensitive)
           --version      Print the tool version
 
 Run uses Linux perf. Attach uses the SharpLsp profiler engine. Compare accepts

@@ -8,6 +8,9 @@ sealed class Profile(string? focus, int top)
     private readonly Dictionary<string, double> paths = [];
     private readonly Dictionary<string, double> modules = [];
     private readonly Dictionary<int, int> processes = [];
+    private readonly Dictionary<string, double> branches = [];
+    private readonly Dictionary<string, double> descendants = [];
+    private readonly Dictionary<string, double> leaves = [];
     private double empty;
     private double total;
     private double unresolved;
@@ -68,6 +71,14 @@ sealed class Profile(string? focus, int top)
             if (index >= 0)
             {
                 matched += weight;
+                Add(leaves, frames[0], weight);
+                // Attribute each sample to the outermost match, even for recursive calls.
+                var outer = frames.FindLastIndex(f => f.Contains(focus, StringComparison.OrdinalIgnoreCase));
+                Add(branches, outer == 0 ? "[self]" : frames[outer - 1], weight);
+                foreach (var child in frames.Take(outer).Distinct())
+                {
+                    Add(descendants, child, weight);
+                }
                 Add(paths, string.Join(" <- ", frames.Skip(index).Take(4)), weight);
             }
         }
@@ -100,6 +111,10 @@ sealed class Profile(string? focus, int top)
         object Top(Dictionary<string, double> source) => source.OrderByDescending(x => x.Value).Take(top)
             .Select(x => new { name = x.Key, percent = Percent(x.Value) }).ToArray();
 
+        object Within(Dictionary<string, double> source) => source.OrderByDescending(x => x.Value).Take(top)
+            .Select(x => new { name = x.Key, percentOfFocus = Math.Round(100 * x.Value / matched, 2),
+                percentOfTotal = Percent(x.Value) }).ToArray();
+
         return new
         {
             source = sharp ? "SharpLsp managed thread time" : "Linux perf user CPU",
@@ -117,7 +132,14 @@ sealed class Profile(string? focus, int top)
             nonFrameworkInclusive = Top(managed),
             focus,
             matchedPercent = Percent(matched),
-            callers = Top(paths)
+            callers = Top(paths),
+            subtree = matched == 0 ? null : new
+            {
+                weight = Math.Round(matched, 2),
+                children = Within(branches),
+                inclusive = Within(descendants),
+                self = Within(leaves)
+            }
         };
     }
 
